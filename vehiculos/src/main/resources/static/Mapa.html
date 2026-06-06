@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="es">
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Visualizador de Rutas - Universidad del Tolima</title>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { margin: 0; padding: 20px; backgroundColor: #f4f6f9; display: flex; flex-direction: column; height: 100vh; }
+        h2 { text-align: center; color: #1e3d59; margin-bottom: 20px; }
+        .container { display: flex; gap: 20px; flex: 1; min-height: 0; }
+        .panel-control { width: 350px; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); display: flex; flex-direction: column; gap: 15px; }
+        .map-box { flex: 1; background: #e5e5e5; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); position: relative; }
+        #map { width: 100%; height: 100%; border-radius: 8px; }
+        .form-group { display: flex; flex-direction: column; gap: 5px; }
+        label { font-size: 13px; font-weight: 600; color: #437c90; }
+        input, select, button { padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+        button { background: #17b978; color: white; border: none; font-weight: bold; cursor: pointer; transition: background 0.3s; }
+        button:hover { background: #118a58; }
+        .btn-graficar { background: #1e3d59; }
+        .btn-graficar:hover { background: #122538; }
+        .status { padding: 10px; border-radius: 4px; font-size: 12px; display: none; text-align: center; font-weight: 600; }
+        .success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+    </style>
+</head>
+<body>
+
+    <h2>📍 Sistema de Monitoreo de Trayectos Secuenciales</h2>
+
+    <div class="container">
+        <div class="panel-control">
+            <h3>🔐 Autenticación JWT</h3>
+            
+            <div class="form-group">
+                <label for="apiKey">APIkey (Base de Datos):</label>
+                <input type="text" id="apiKey" value="MI-LLAVE-SECRETA-123" placeholder="Ingresa la APIkey del usuario">
+            </div>
+            
+            <div class="form-group">
+                <label for="username">Usuario (Login):</label>
+                <input type="text" id="username" value="sebastian" placeholder="Usuario">
+            </div>
+            
+            <div class="form-group">
+                <label for="password">Contraseña:</label>
+                <input type="password" id="password" value="clave123" placeholder="Contraseña">
+            </div>
+
+            <button onclick="obtenerTokenSeguridad()">Establecer Conexión Segura</button>
+            <div id="authMsg" class="status"></div>
+
+            <hr style="width:100%; border:0; border-top:1px solid #eee; margin:10px 0;">
+
+            <h3>🗺️ Cargar Ruta Georreferenciada</h3>
+            <div class="form-group">
+                <label for="codigoRuta">Código del Trayecto / Ruta:</label>
+                <input type="text" id="codigoRuta" value="RUTA-UT-TEST" placeholder="Ej: RUTA-UT-TEST">
+            </div>
+            <button class="btn-graficar" onclick="dibujarCaminoCompleto()">Visualizar y Graficar</button>
+            <div id="mapMsg" class="status"></div>
+        </div>
+
+        <div class="map-box">
+            <div id="map"></div>
+        </div>
+    </div>
+
+    <script>
+        let map;
+        let tokenActivo = ""; // Aquí guardamos el JWT dinámicamente en memoria
+
+        // Inicializa el mapa centrado en Ibagué por defecto
+        function initMap() {
+            map = new google.maps.Map(document.getElementById("map"), {
+                center: { lat: 4.4388, lng: -75.2064 }, // Coordenadas de Ibagué
+                zoom: 14,
+                mapId: "DEMO_MAP_ID"
+            });
+        }
+
+        // 1. LOGIN: Pega directo a /authenticate y guarda el token exacto de response.java
+        async function obtenerTokenSeguridad() {
+            const apiKey = document.getElementById("apiKey").value;
+            const username = document.getElementById("username").value;
+            const password = document.getElementById("password").value;
+            const msgBox = document.getElementById("authMsg");
+
+            try {
+                // Ruta raíz del filtro libre
+                const response = await fetch("http://localhost:8080/authenticate", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "APIkey": apiKey },
+                    body: JSON.stringify({ username, password })
+                });
+
+                if (!response.ok) throw new Error("Fallo en credenciales o APIkey incorrecta.");
+
+                const data = await response.json();
+                
+                // ✨ ACOPLADO EXACTO: data.jwttoken lee directo el atributo de response.java
+                tokenActivo = data.jwttoken; 
+
+                msgBox.style.display = "block";
+                msgBox.className = "status success";
+                msgBox.innerText = "Conexión Segura Establecida. Token JWT listo.";
+            } catch (err) {
+                msgBox.style.display = "block";
+                msgBox.className = "status error";
+                msgBox.innerText = err.message;
+            }
+        }
+
+        // 2. GRAFICAR: Envía el Token en la cabecera Authorization para ver las paradas de la UT
+        async function dibujarCaminoCompleto() {
+            const codigoRuta = document.getElementById("codigoRuta").value;
+            const msgBox = document.getElementById("mapMsg");
+
+            if (!tokenActivo) {
+                msgBox.style.display = "block";
+                msgBox.className = "status error";
+                msgBox.innerText = "Por favor, establece la Conexión Segura primero.";
+                return;
+            }
+
+            try {
+                // Consume el endpoint protegido por JWT con el prefijo de ruta de tu amigo
+                const response = await fetch(`http://localhost:8080/entregaE2V2/trayecto/ruta/${codigoRuta}`, {
+                    method: "GET",
+                    headers: { 
+                        "Content-Type": "application/json",
+                        // ✨ Pasa el token directo (como ya incluye "Bearer ", viaja perfecto)
+                        "Authorization": tokenActivo 
+                    }
+                });
+
+                if (!response.ok) throw new Error("Acceso denegado o Ruta no encontrada en la base de datos.");
+
+                const paradas = await response.json();
+
+                if (paradas.length === 0) {
+                    throw new Error("La ruta existe pero no tiene coordenadas procesadas por el Cron Job.");
+                }
+
+                msgBox.style.display = "block";
+                msgBox.className = "status success";
+                msgBox.innerText = `Ruta cargada. Dibujando ${paradas.length} paradas secuenciales.`;
+
+                // Procesar datos geográficos para Google Maps
+                const coordenadasVuelo = [];
+                const bounds = new google.maps.LatLngBounds();
+
+                // Limpiar mapa anterior reiniciando el objeto
+                initMap();
+
+                paradas.forEach((parada, index) => {
+                    const pos = { lat: parseFloat(parada.latitud), lng: parseFloat(parada.longitud) };
+                    coordenadasVuelo.push(pos);
+                    bounds.extend(pos);
+
+                    // Coloca marcadores personalizados numerados por orden de parada
+                    new google.maps.Marker({
+                        position: pos,
+                        map: map,
+                        label: { text: String(index + 1), color: "white", fontWeight: "bold" },
+                        title: `Orden Parada: ${parada.orden_parada}\nUbicación: ${parada.ubicacion}`
+                    });
+                });
+
+                // Trazar la línea continua azul (Polyline) uniendo los puntos secuencialmente
+                const trazadoRuta = new google.maps.Polyline({
+                    path: coordenadasVuelo,
+                    geodesic: true,
+                    strokeColor: "#007bff",
+                    strokeOpacity: 1.0,
+                    strokeWeight: 4
+                });
+
+                trazadoRuta.setMap(map);
+                map.fitBounds(bounds); // Ajusta la cámara para centrar toda la ruta en pantalla
+
+            } catch (err) {
+                msgBox.style.display = "block";
+                msgBox.className = "status error";
+                msgBox.innerText = err.message;
+            }
+        }
+    </script>
+
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyC46KSs5Z1fSnLc3LrJmoRsQKqcBu9FiFU&callback=initMap" async defer></script>
+
+</body>
+</html>
